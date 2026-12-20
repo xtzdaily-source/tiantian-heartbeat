@@ -2,14 +2,14 @@ name: Heartbeat doorbell
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 jobs:
   ring:
     runs-on: ubuntu-latest
     steps:
-      - name: Post HEARTBEAT to persistent PR
+      - name: Random heartbeat to persistent PR
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.HEARTBEAT_PAT }}
@@ -32,13 +32,28 @@ jobs:
               .filter(c => c.body === "HEARTBEAT")
               .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
+            let ageMinutes = Infinity;
             if (heartbeats.length > 0) {
               const last = new Date(heartbeats[0].created_at).getTime();
-              const ageMinutes = (Date.now() - last) / 60000;
-              if (ageMinutes < 45) {
-                core.info(`Skipping duplicate heartbeat; latest is ${ageMinutes.toFixed(1)} minutes old.`);
-                return;
-              }
+              ageMinutes = (Date.now() - last) / 60000;
+            }
+
+            // Never ring twice too close together.
+            if (ageMinutes < 10) {
+              core.info(`Too soon: latest heartbeat is ${ageMinutes.toFixed(1)} minutes old.`);
+              return;
+            }
+
+            // Never stay silent for more than about an hour.
+            const forceRing = ageMinutes >= 60;
+
+            // Otherwise, every 5-minute wake-up has a 20% chance to ring.
+            // This gives a naturally irregular cadence rather than a fixed schedule.
+            const randomRing = Math.random() < 0.20;
+
+            if (!forceRing && !randomRing) {
+              core.info(`No heartbeat this round. Latest is ${ageMinutes.toFixed(1)} minutes old.`);
+              return;
             }
 
             await github.rest.issues.createComment({
@@ -47,3 +62,5 @@ jobs:
               issue_number: pull_number,
               body: "HEARTBEAT",
             });
+
+            core.info(forceRing ? "Forced heartbeat after long silence." : "Random heartbeat sent.");
